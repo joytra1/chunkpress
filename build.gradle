@@ -1,0 +1,5 @@
+allprojects {
+    group = 'io.github.joytra1.chunkpress'
+    version = mod_version
+}
+

@@ -1,0 +1,27 @@
+modLoader="javafml"
+loaderVersion="[66,)"
+license="Apache-2.0"
+issueTrackerURL="https://github.com/joytra1/chunkpress/issues"
+
+[[mods]]
+modId="chunk_press"
+version="${file.jarVersion}"
+displayName="Chunk Press"
+authors="joytra1"
+description='''Optimizes eligible Minecraft world files.'''
+displayURL="https://modrinth.com/mod/chunkpress"
+
+[[dependencies.chunk_press]]
+modId="forge"
+mandatory=true
+versionRange="[66,)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.chunk_press]]
+modId="minecraft"
+mandatory=true
+versionRange="[26.3,26.5)"
+ordering="NONE"
+side="BOTH"
+

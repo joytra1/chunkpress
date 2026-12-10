@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "quilt_loader": {
+    "group": "io.github.joytra1",
+    "id": "chunk_press",
+    "version": "1.0.0",
+    "metadata": {
+      "name": "Chunk Press",
+      "description": "Optimizes eligible Minecraft world files.",
+      "contributors": {
+        "joytra1": "Owner"
+      },
+      "contact": {
+        "homepage": "https://modrinth.com/mod/chunkpress",
+        "sources": "https://github.com/joytra1/chunkpress",
+        "issues": "https://github.com/joytra1/chunkpress/issues"
+      },
+      "license": "Apache-2.0"
+    },
+    "intermediate_mappings": "net.fabricmc:intermediary",
+    "entrypoints": {
+      "init": "io.github.joytra1.chunkpress.ChunkPressQuilt"
+    },
+    "depends": [
+      { "id": "quilt_loader", "versions": ">=0.31.0" },
+      { "id": "minecraft", "versions": "26.3" },
+      { "id": "java", "versions": ">=25" }
+    ]
+  }
+}
+

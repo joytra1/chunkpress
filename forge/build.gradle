@@ -1,0 +1,41 @@
+plugins {
+    id 'net.minecraftforge.gradle' version "${forgegradle_version}"
+}
+
+base {
+    archivesName = 'chunk-press-forge'
+}
+
+def forgeVersions = [
+    '26.3': '66.0.4',
+    '26.4': '67.0.0'
+]
+def forgeVersion = forgeVersions[minecraft_version]
+if (forgeVersion == null) {
+    throw new GradleException("Unsupported Minecraft version: ${minecraft_version}")
+}
+
+minecraft {
+    mappings channel: 'official', version: minecraft_version
+    runs {
+        configureEach {
+            workingDirectory project.file('run')
+            mods {
+                chunk_press {
+                    source sourceSets.main
+                }
+            }
+        }
+        client {}
+        server { args '--nogui' }
+    }
+}
+
+dependencies {
+    implementation minecraft.dependency("net.minecraftforge:forge:${minecraft_version}-${forgeVersion}")
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(java_version.toInteger())
+}
+

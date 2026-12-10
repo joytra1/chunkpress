@@ -1,0 +1,17 @@
+plugins {
+    id 'org.quiltmc.loom' version "${quilt_loom_version}"
+}
+
+base {
+    archivesName = 'chunk-press-quilt'
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${quilt_minecraft_version}"
+    modImplementation "org.quiltmc:quilt-loader:${quilt_loader_version}"
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(java_version.toInteger())
+}
+
