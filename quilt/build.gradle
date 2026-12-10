@@ -1,17 +1,63 @@
 plugins {
     id 'org.quiltmc.loom' version "${quilt_loom_version}"
+    id 'maven-publish'
 }
 
-base {
-    archivesName = 'chunk-press-quilt'
+version = quilt_mod_version
+group = 'io.github.joytra1.chunkpress'
+base { archivesName = 'chunk-press-quilt' }
+
+sourceSets.main.java.srcDir rootProject.file('loader-common/src/main/java')
+
+repositories {
+    mavenCentral()
+    maven { url = 'https://maven.terraformersmc.com/releases/' }
 }
 
 dependencies {
     minecraft "com.mojang:minecraft:${quilt_minecraft_version}"
+    // Minecraft 26.3 is unobfuscated; this identity mapping keeps the official
+    // class and member names intact with Quilt Loom's current remap pipeline.
+    mappings loom.layered {
+        mappings(file('mappings/identity-mappings.jar')) {
+            mappingPath('identity.tiny')
+        }
+    }
     modImplementation "org.quiltmc:quilt-loader:${quilt_loader_version}"
+    implementation "com.terraformersmc:modmenu:${modmenu_version}"
+
+    implementation project(':core')
+    include project(':core')
+}
+
+loom {
+    noIntermediateMappings()
+    mods {
+        chunkpress {
+            sourceSet sourceSets.main
+        }
+    }
+    runs {
+        client { client() }
+        server { server() }
+    }
+}
+
+processResources {
+    inputs.property 'version', project.version
+    filesMatching('quilt.mod.json') {
+        expand 'version': project.version
+    }
 }
 
 java {
-    toolchain.languageVersion = JavaLanguageVersion.of(java_version.toInteger())
+    toolchain { languageVersion = JavaLanguageVersion.of(25) }
+    withSourcesJar()
 }
 
+tasks.withType(JavaCompile).configureEach {
+    options.release = 25
+    // Minecraft 26.3 is unobfuscated; Mixin's remapping annotation processor
+    // cannot resolve obfuscation mappings for the identity-mapped game classes.
+    options.compilerArgs += '-proc:none'
+}

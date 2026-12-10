@@ -7,6 +7,9 @@ pluginManagement {
     }
 }
 
-rootProject.name = 'chunkpress'
-include 'fabric', 'forge', 'neoforge', 'quilt'
+plugins {
+    id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0'
+}
 
+rootProject.name = 'chunk-press'
+include 'core', 'fabric', 'quilt', 'neoforge', 'forge'

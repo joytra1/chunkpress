@@ -4,24 +4,24 @@ license="Apache-2.0"
 issueTrackerURL="https://github.com/joytra1/chunkpress/issues"
 
 [[mods]]
-modId="chunk_press"
-version="${file.jarVersion}"
+modId="${mod_id}"
+version="${mod_version}"
 displayName="Chunk Press"
-authors="joytra1"
-description='''Optimizes eligible Minecraft world files.'''
 displayURL="https://modrinth.com/mod/chunkpress"
+authors="joytra1"
+logoFile="logo.png"
+description='''Reduces the chunk data Minecraft needs to process by optimizing world files.'''
 
-[[dependencies.chunk_press]]
+[[dependencies.${mod_id}]]
 modId="neoforge"
 type="required"
-versionRange="[26.3,)"
+versionRange="[${neoforge_version},)"
 ordering="NONE"
 side="BOTH"
 
-[[dependencies.chunk_press]]
+[[dependencies.${mod_id}]]
 modId="minecraft"
 type="required"
-versionRange="[26.3,26.5)"
+versionRange="[${minecraft_version}]"
 ordering="NONE"
 side="BOTH"
-

@@ -1,24 +1,28 @@
 {
   "schemaVersion": 1,
-  "id": "chunk_press",
+  "id": "chunkpress",
   "version": "${version}",
   "name": "Chunk Press",
-  "description": "Optimizes eligible Minecraft world files.",
   "authors": ["joytra1"],
+  "description": "Reduces the chunk data Minecraft needs to process by optimizing world files.",
+  "icon": "assets/chunkpress/icon.png",
   "contact": {
     "homepage": "https://modrinth.com/mod/chunkpress",
-    "sources": "https://github.com/joytra1/chunkpress",
-    "issues": "https://github.com/joytra1/chunkpress/issues"
+    "issues": "https://github.com/joytra1/chunkpress/issues",
+    "sources": "https://github.com/joytra1/chunkpress"
   },
-  "license": "Apache-2.0",
   "environment": "*",
   "entrypoints": {
-    "main": ["io.github.joytra1.chunkpress.ChunkPressFabric"]
+    "main": ["io.github.joytra1.chunkpress.fabric.ChunkPressFabric"],
+    "modmenu": ["io.github.joytra1.chunkpress.fabric.ChunkPressModMenu"]
   },
   "depends": {
     "fabricloader": ">=0.19.5",
-    "minecraft": ">=26.3",
-    "java": ">=25"
+    "minecraft": "${minecraft_version}",
+    "java": ">=25",
+    "fabric-api": "*"
+  },
+  "suggests": {
+    "modmenu": "*"
   }
 }
-

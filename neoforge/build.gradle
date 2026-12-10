@@ -2,37 +2,47 @@ plugins {
     id 'net.neoforged.moddev' version "${neoforge_moddev_version}"
 }
 
-base {
-    archivesName = 'chunk-press-neoforge'
-}
+version = mod_version
+group = 'io.github.joytra1.chunkpress'
+base { archivesName = "chunk-press-neoforge-mc${minecraft_version}" }
 
-def neoForgeVersions = [
-    '26.3': '26.3.0.103',
-    '26.4': '26.4.0.2-beta'
-]
-def neoForgeVersion = neoForgeVersions[minecraft_version]
-if (neoForgeVersion == null) {
-    throw new GradleException("Unsupported Minecraft version: ${minecraft_version}")
-}
+sourceSets.main.java.srcDir rootProject.file('loader-common/src/main/java')
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(25)
 
 neoForge {
-    version = neoForgeVersion
+    version = project.neoforge_version
+
     runs {
-        client {
-            client()
-        }
-        server {
-            server()
-        }
+        client { client() }
+        server { server() }
     }
+
     mods {
-        chunk_press {
+        "${mod_id}" {
             sourceSet sourceSets.main
         }
     }
 }
 
-java {
-    toolchain.languageVersion = JavaLanguageVersion.of(java_version.toInteger())
+dependencies {
+    implementation project(':core')
+    jarJar project(':core')
 }
 
+processResources {
+    inputs.properties([
+        mod_id: mod_id,
+        mod_version: mod_version,
+        minecraft_version: minecraft_version,
+        neoforge_version: neoforge_version
+    ])
+    filesMatching('META-INF/neoforge.mods.toml') {
+        expand(
+            mod_id: mod_id,
+            mod_version: mod_version,
+            minecraft_version: minecraft_version,
+            neoforge_version: neoforge_version
+        )
+    }
+}

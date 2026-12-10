@@ -1,0 +1,19 @@
+plugins { id 'java-library' }
+group = 'dev.smartchunk'
+version = mod_version
+java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }   // bytecode stays Java 17; runs fine on Minecraft's Java 25
+tasks.withType(JavaCompile).configureEach { options.release = 17 }
+sourceSets { test { java.srcDir 'src/test/java' } }
+// Dependency-free tests (no JUnit needed): ./gradlew :core:selfTest
+tasks.register('selfTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.smartchunk.core.SelfTest'
+    args file('src/test/resources/lz4').absolutePath
+    maxHeapSize = '1g'
+}
+tasks.register('cliJar', Jar) {
+    archiveBaseName = 'chunk-press-cli'
+    from sourceSets.main.output
+    manifest { attributes 'Main-Class': 'dev.smartchunk.core.Cli' }
+}

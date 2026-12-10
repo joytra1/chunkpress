@@ -1,31 +1,30 @@
 {
   "schema_version": 1,
   "quilt_loader": {
-    "group": "io.github.joytra1",
-    "id": "chunk_press",
-    "version": "1.0.0",
+    "group": "io.github.joytra1.chunkpress",
+    "id": "chunkpress",
+    "version": "${version}",
+    "intermediate_mappings": "net.fabricmc:intermediary",
     "metadata": {
       "name": "Chunk Press",
-      "description": "Optimizes eligible Minecraft world files.",
-      "contributors": {
-        "joytra1": "Owner"
-      },
+      "contributors": { "joytra1": "Author" },
+      "description": "Reduces the chunk data Minecraft needs to process by optimizing world files.",
+      "icon": "assets/chunkpress/icon.png",
       "contact": {
         "homepage": "https://modrinth.com/mod/chunkpress",
-        "sources": "https://github.com/joytra1/chunkpress",
-        "issues": "https://github.com/joytra1/chunkpress/issues"
-      },
-      "license": "Apache-2.0"
+        "issues": "https://github.com/joytra1/chunkpress/issues",
+        "sources": "https://github.com/joytra1/chunkpress"
+      }
     },
-    "intermediate_mappings": "net.fabricmc:intermediary",
     "entrypoints": {
-      "init": "io.github.joytra1.chunkpress.ChunkPressQuilt"
+    "preLaunch": "io.github.joytra1.chunkpress.quilt.ChunkPressQuilt",
+    "modmenu": "io.github.joytra1.chunkpress.quilt.ChunkPressModMenu"
     },
     "depends": [
-      { "id": "quilt_loader", "versions": ">=0.31.0" },
+      { "id": "quilt_loader", "versions": ">=0.31.0-beta.6" },
       { "id": "minecraft", "versions": "26.3" },
       { "id": "java", "versions": ">=25" }
     ]
-  }
+  },
+  "mixin": "chunkpress.mixins.json"
 }
-

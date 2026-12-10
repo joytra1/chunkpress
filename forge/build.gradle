@@ -1,41 +1,77 @@
 plugins {
-    id 'net.minecraftforge.gradle' version "${forgegradle_version}"
+    id 'java'
+    id 'net.minecraftforge.gradle' version '[7.0.29,8.0)'
 }
 
-base {
-    archivesName = 'chunk-press-forge'
-}
+version = mod_version
+group = 'io.github.joytra1.chunkpress'
+base { archivesName = "chunk-press-forge-mc${minecraft_version}" }
 
-def forgeVersions = [
-    '26.3': '66.0.4',
-    '26.4': '67.0.0'
-]
-def forgeVersion = forgeVersions[minecraft_version]
-if (forgeVersion == null) {
-    throw new GradleException("Unsupported Minecraft version: ${minecraft_version}")
-}
+sourceSets.main.java.srcDir rootProject.file('loader-common/src/main/java')
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(25)
+
+// Forge scans one mod root for both @Mod classes and mods.toml in the dev run.
+def forgeMainOutput = layout.buildDirectory.dir('classes/forge/main')
+sourceSets.main.java.destinationDirectory = forgeMainOutput
+sourceSets.main.output.setResourcesDir(forgeMainOutput.get().asFile)
 
 minecraft {
-    mappings channel: 'official', version: minecraft_version
     runs {
         configureEach {
-            workingDirectory project.file('run')
+            workingDir = layout.projectDirectory.dir('run')
+            systemProperty 'eventbus.api.strictRuntimeChecks', 'true'
+        }
+        register('client') {
             mods {
-                chunk_press {
+                "${mod_id}" {
                     source sourceSets.main
                 }
             }
         }
-        client {}
-        server { args '--nogui' }
+        register('server') {
+            args '--nogui'
+            mods {
+                "${mod_id}" {
+                    source sourceSets.main
+                }
+            }
+        }
     }
 }
 
+repositories {
+    minecraft.mavenizer(it)
+    maven fg.forgeMaven
+    maven fg.minecraftLibsMaven
+    mavenCentral()
+}
+
 dependencies {
-    implementation minecraft.dependency("net.minecraftforge:forge:${minecraft_version}-${forgeVersion}")
+    implementation minecraft.dependency("net.minecraftforge:forge:${minecraft_version}-${forge_version}")
+    implementation project(':core')
 }
 
-java {
-    toolchain.languageVersion = JavaLanguageVersion.of(java_version.toInteger())
+// Include the core library classes in the distributable mod jar.
+jar {
+    from project(':core').sourceSets.main.output
 }
 
+processResources {
+    inputs.properties([
+        mod_id: mod_id,
+        mod_version: mod_version,
+        minecraft_version: minecraft_version,
+        minecraft_next_version: minecraft_next_version,
+        forge_version: forge_version
+    ])
+    filesMatching('META-INF/mods.toml') {
+        expand(
+            mod_id: mod_id,
+            mod_version: mod_version,
+            minecraft_version: minecraft_version,
+            minecraft_next_version: minecraft_next_version,
+            forge_version: forge_version
+        )
+    }
+}

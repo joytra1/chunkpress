@@ -1,8 +1,12 @@
 # Chunk Press
 
-Reduces the chunk data Minecraft needs to process by optimizing world files.
+Chunk Press optimizes a world’s region files after the world closes. It recompresses supported chunks and compacts unused space in `.mca` files in the `region`, `entities`, and `poi` folders across dimensions.
 
-Supports Minecraft 26.3 and 26.4 on Fabric, Forge, and NeoForge. Quilt support is for 26.3 only.
+The optimizer verifies each result before replacing the original. Backups are enabled by default and are stored in `chunk-press-backup` inside the world folder. It waits for Minecraft’s `session.lock` to be released and stops safely if the world is opened again. Set `enabled=false` in `config/smart-chunk-optimizer.properties` to opt out; new installs use `enabled=true`.
+
+World data is kept in vanilla-readable formats, so optimized worlds can be opened without the mod. Chunk Press runs server-side, including in singleplayer.
+
+Supports Minecraft 26.3 and 26.4 on Fabric, Forge, and NeoForge. Quilt support is for 26.3.
 
 ## Building
 
@@ -12,12 +16,17 @@ Requires Java 25.
 ./gradlew :fabric:build
 ```
 
-On Windows, use `gradlew.bat` instead of `./gradlew`. Replace `:fabric:` with `:forge:`, `:neoforge:`, or `:quilt:` for another loader.
+On Windows, use `gradlew.bat`. Replace `:fabric:` with `:forge:`, `:neoforge:`, or `:quilt:` to build another loader. Fabric, Forge, and NeoForge target Minecraft 26.4 by default; use `-Pminecraft_version=26.3` for 26.3. Quilt targets 26.3.
 
-Builds target Minecraft 26.4 by default. For 26.3, add `-Pminecraft_version=26.3`. Quilt always targets 26.3.
+Run the core self-tests with:
+
+```sh
+./gradlew :core:selfTest
+```
 
 ## Links
 
+- Mod page: https://modrinth.com/mod/chunkpress
 - Repository: https://github.com/joytra1/chunkpress
 - Issues: https://github.com/joytra1/chunkpress/issues
 
