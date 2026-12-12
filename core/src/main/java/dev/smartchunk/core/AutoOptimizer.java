@@ -17,7 +17,6 @@ public final class AutoOptimizer {
             return;
         }
         long deadline = System.nanoTime() + cfg.maxRuntimeSeconds * 1_000_000_000L;
-        Thread.currentThread().setPriority(Thread.MIN_PRIORITY);
         try {
             WorldOptimizer.Summary s = WorldOptimizer.run(worldRoot, cfg, true, log, () -> System.nanoTime() > deadline);
             log.info(String.format("Chunk Press: %d region file(s) optimized, %d already compact, %d unchanged since last run, saved %s%s%s.",

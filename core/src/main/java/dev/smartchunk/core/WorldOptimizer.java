@@ -41,6 +41,17 @@ public final class WorldOptimizer {
      */
     public static Summary run(Path world, OptimizerConfig cfg, boolean apply, Log log, BooleanSupplier cancelled) throws IOException {
         Summary sum = new Summary();
+        if (apply && cfg.backup) {
+            try (WorldLock lock = WorldLock.tryAcquire(world)) {
+                if (lock == null) {
+                    sum.worldBusy = true;
+                    log.warn("World is in use; stopping before optimization. Nothing was changed.");
+                    return sum;
+                }
+                Files.createDirectories(world.resolve(BACKUP_DIR));
+            }
+            log.info("Backup folder ready: " + world.resolve(BACKUP_DIR));
+        }
         List<Path> files = discover(world);
         files.sort(Comparator.comparingLong((Path p) -> sizeOf(p)).reversed()); // biggest wins first
         sum.regionsSeen = files.size();
@@ -48,7 +59,7 @@ public final class WorldOptimizer {
         String runId = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneOffset.UTC).format(Instant.now());
         ExecutorService pool = cfg.threads > 1 ? Executors.newFixedThreadPool(cfg.threads, r -> {
             Thread t = new Thread(r, "ChunkPress-worker");
-            t.setDaemon(true); t.setPriority(Thread.MIN_PRIORITY); return t;
+            t.setDaemon(true); return t;
         }) : null;
         try {
             for (Path f : files) {
@@ -72,9 +83,14 @@ public final class WorldOptimizer {
                         case NO_GAIN: sum.noGain++; if (apply) state.put(rel, stamp); log.info(rel + ": already compact"); continue;
                         default: break;
                     }
-                    RegionOptimizer.verify(f, tmp);
+                    if (!apply) {
+                        RegionOptimizer.verify(f, tmp);
+                        sum.bytesBefore += r.bytesBefore; sum.bytesAfter += r.bytesAfter;
+                        sum.optimized++;
+                        log.info(String.format("%s: %s -> %s (-%.1f%%)", rel, human(r.bytesBefore), human(r.bytesAfter), 100.0 * r.savedBytes() / r.bytesBefore));
+                        continue;
+                    }
                     sum.bytesBefore += r.bytesBefore; sum.bytesAfter += r.bytesAfter;
-                    if (!apply) { sum.optimized++; log.info(String.format("%s: %s -> %s (-%.1f%%)", rel, human(r.bytesBefore), human(r.bytesAfter), 100.0 * r.savedBytes() / r.bytesBefore)); continue; }
                     if (commit(world, f, tmp, rel, at, cfg.backup, runId, log)) {
                         sum.optimized++;
                         BasicFileAttributes after = Files.readAttributes(f, BasicFileAttributes.class);
@@ -107,6 +123,7 @@ public final class WorldOptimizer {
                 log.warn(rel + " changed during optimization; discarded result");
                 return false;
             }
+            RegionOptimizer.verify(orig, tmp);
             if (backup) {
                 Path b = world.resolve(BACKUP_DIR).resolve(runId).resolve(rel);
                 Files.createDirectories(b.getParent());

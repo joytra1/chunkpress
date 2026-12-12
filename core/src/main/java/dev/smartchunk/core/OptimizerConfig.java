@@ -6,6 +6,7 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Properties;
 
 /** Shared configuration (smart-chunk-optimizer.properties). */
@@ -14,8 +15,8 @@ public final class OptimizerConfig {
     public boolean enabled = true;
     /** Keep a verified copy of every original region file until the owner deletes it. */
     public boolean backup = true;
-    /** Zopfli iterations: more = smaller output but slower. 0 = plain Deflater level 9. */
-    public int zopfliIterations = 5;
+    /** Zopfli iterations: 0 uses faster Deflater level 9; higher values trade time for smaller output. */
+    public int zopfliIterations = 0;
     public int threads = 2;
     /** Time budget per server shutdown; work resumes next time. */
     public int maxRuntimeSeconds = 1800;
@@ -34,7 +35,20 @@ public final class OptimizerConfig {
         } catch (IOException ignored) { /* defaults */ }
         c.enabled = Boolean.parseBoolean(p.getProperty("enabled", "true").trim());
         c.backup = Boolean.parseBoolean(p.getProperty("backup", "true").trim());
-        c.zopfliIterations = clamp(parse(p, "zopfliIterations", 5), 0, 200);
+        c.zopfliIterations = clamp(parse(p, "zopfliIterations", 0), 0, 200);
+        if (p.getProperty("zopfliIterations", "").trim().equals("5")) {
+            try {
+                List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
+                String oldDefaultComment = "# 0 = plain Deflater level 9; higher = smaller files, more CPU (5 is fast; 15+ is slower for a few % more).";
+                if (lines.contains(oldDefaultComment)) {
+                    for (int i = 0; i < lines.size(); i++) {
+                        if (lines.get(i).trim().equals("zopfliIterations=5")) lines.set(i, "zopfliIterations=0");
+                    }
+                    Files.write(file, lines, StandardCharsets.UTF_8);
+                    c.zopfliIterations = 0;
+                }
+            } catch (IOException ignored) { /* keep the loaded setting */ }
+        }
         c.threads = clamp(parse(p, "threads", 2), 1, 16);
         c.maxRuntimeSeconds = clamp(parse(p, "maxRuntimeSeconds", 1800), 10, 86400);
         c.minSavedBytes = Math.max(0, parse(p, "minSavedBytes", 4096));
@@ -51,8 +65,8 @@ public final class OptimizerConfig {
             + "enabled=true\n"
             + "# Keep original region files in <world>/chunk-press-backup/ (delete that folder yourself once you are satisfied).\n"
             + "backup=true\n"
-            + "# 0 = plain Deflater level 9; higher = smaller files, more CPU (5 is fast; 15+ is slower for a few % more).\n"
-            + "zopfliIterations=5\n"
+            + "# 0 = faster Deflater level 9; higher values use slower Zopfli compression for smaller files.\n"
+            + "zopfliIterations=0\n"
             + "threads=2\n"
             + "# Stop after this long at each shutdown; unfinished regions are handled next time.\n"
             + "maxRuntimeSeconds=1800\n"

@@ -35,6 +35,8 @@ public final class SelfTest {
             testBadRegions();
             testWorldLevel();
             testWorldBusyAndCancel();
+            testBackupFolderReady();
+            testOptimizerConfigDefaults();
             benchmark();
         } finally {
             deleteTree(tmpRoot);
@@ -225,6 +227,7 @@ public final class SelfTest {
             check(held != null, "test could take lock");
             WorldOptimizer.Summary s = WorldOptimizer.run(w, cfg(), true, QUIET, null);
             check(s.worldBusy && s.optimized == 0, "refuses to touch a world that is open");
+            check(!Files.exists(w.resolve(WorldOptimizer.BACKUP_DIR)), "does not create backup folder while world is in use");
         }
         for (Map.Entry<String, byte[]> e : snapshot(w).entrySet())
             if (e.getKey().endsWith(".mca")) check(Arrays.equals(e.getValue(), before.get(e.getKey())), "busy world: " + e.getKey() + " unchanged");
@@ -234,6 +237,39 @@ public final class SelfTest {
         Path stale = w.resolve("region/r.0.0.mca" + WorldOptimizer.TMP_SUFFIX); Files.write(stale, new byte[]{1, 2, 3});
         WorldOptimizer.run(w, cfg(), true, QUIET, null);
         check(!Files.exists(stale), "stale temp removed");
+    }
+
+    static void testBackupFolderReady() throws Exception {
+        System.out.println("[Backup folder readiness]");
+        Path w = Files.createDirectories(tmpRoot.resolve("backup-ready"));
+        Files.write(w.resolve("session.lock"), new byte[]{1});
+        OptimizerConfig c = cfg();
+        WorldOptimizer.run(w, c, true, QUIET, null);
+        check(Files.isDirectory(w.resolve(WorldOptimizer.BACKUP_DIR)), "backup folder is created when an enabled run starts");
+
+        Path noBackupWorld = Files.createDirectories(tmpRoot.resolve("backup-disabled"));
+        Files.write(noBackupWorld.resolve("session.lock"), new byte[]{1});
+        c.backup = false;
+        WorldOptimizer.run(noBackupWorld, c, true, QUIET, null);
+        check(!Files.exists(noBackupWorld.resolve(WorldOptimizer.BACKUP_DIR)), "backup-disabled run does not create backup folder");
+    }
+
+    static void testOptimizerConfigDefaults() throws Exception {
+        System.out.println("[Fast compression defaults and config migration]");
+        Path freshConfig = tmpRoot.resolve("fresh-config/smart-chunk-optimizer.properties");
+        OptimizerConfig fresh = OptimizerConfig.load(freshConfig);
+        check(fresh.enabled && fresh.backup && fresh.zopfliIterations == 0,
+            "new config keeps optimization and backups enabled with fast compression");
+
+        Path oldConfig = tmpRoot.resolve("old-config/smart-chunk-optimizer.properties");
+        Files.createDirectories(oldConfig.getParent());
+        Files.writeString(oldConfig,
+            "# 0 = plain Deflater level 9; higher = smaller files, more CPU (5 is fast; 15+ is slower for a few % more).\n"
+                + "enabled=false\nbackup=false\nzopfliIterations=5\n",
+            StandardCharsets.UTF_8);
+        OptimizerConfig migrated = OptimizerConfig.load(oldConfig);
+        check(!migrated.enabled && !migrated.backup && migrated.zopfliIterations == 0,
+            "legacy default migrates to fast compression without changing safety settings");
     }
 
     // ---------------------------------------------------------------- Benchmark
