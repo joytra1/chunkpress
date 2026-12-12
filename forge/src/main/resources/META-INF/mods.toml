@@ -9,7 +9,7 @@ version="${mod_version}"
 displayName="Chunk Press"
 displayURL="https://modrinth.com/mod/chunkpress"
 logoFile="logo.png"
-authors="joytra1"
+authors="joytra"
 description='''Reduces the chunk data Minecraft needs to process by optimizing world files.'''
 
 [[dependencies.${mod_id}]]

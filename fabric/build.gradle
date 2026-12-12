@@ -5,7 +5,7 @@ plugins {
 
 version = mod_version
 group = 'io.github.joytra1.chunkpress'
-base { archivesName = "chunk-press-fabric-mc${minecraft_version}" }
+base { archivesName = "chunk-press-fabric" }
 
 sourceSets.main.java.srcDir rootProject.file('loader-common/src/main/java')
 
