@@ -6,6 +6,9 @@
   "mixins": [
     "MinecraftServerMixin"
   ],
+  "client": [
+    "GenericMessageScreenMixin"
+  ],
   "injectors": {
     "defaultRequire": 1
   }

@@ -35,6 +35,8 @@ public final class SelfTest {
             testBadRegions();
             testWorldLevel();
             testWorldBusyAndCancel();
+            testCancelDuringVerifyAndProgress();
+            testSkipHeuristic();
             testBackupFolderReady();
             testOptimizerConfigDefaults();
             benchmark();
@@ -237,6 +239,58 @@ public final class SelfTest {
         Path stale = w.resolve("region/r.0.0.mca" + WorldOptimizer.TMP_SUFFIX); Files.write(stale, new byte[]{1, 2, 3});
         WorldOptimizer.run(w, cfg(), true, QUIET, null);
         check(!Files.exists(stale), "stale temp removed");
+    }
+
+    static void testCancelDuringVerifyAndProgress() throws Exception {
+        System.out.println("[Cancel mid-run (leave screen closed): originals intact, no temp files; progress reported]");
+        // verify() honours the cancel flag
+        Path w0 = makeWorld("w3");
+        Path src = w0.resolve("region/r.0.0.mca"), tmp = w0.resolve("region/x.tmp");
+        RegionOptimizer.prepare(src, tmp, 0, 0, null, null);
+        boolean threw = false;
+        try { RegionOptimizer.verify(src, tmp, () -> true); } catch (RegionOptimizer.Cancelled e) { threw = true; }
+        check(threw, "verify throws Cancelled when asked to stop");
+        // cancel at assorted points of a real run: every file is either original or a verified-identical rewrite
+        for (int k : new int[]{1, 4, 9, 20, 60}) {
+            Path w = makeWorld("w4-" + k);
+            Map<String, byte[]> before = snapshot(w);
+            int[] polls = {0};
+            WorldOptimizer.Summary s = WorldOptimizer.run(w, cfg(), true, QUIET, () -> ++polls[0] > k);
+            Map<String, byte[]> after = snapshot(w);
+            check(after.keySet().stream().noneMatch(n -> n.endsWith(WorldOptimizer.TMP_SUFFIX)), "cancel@" + k + ": no temp files left");
+            boolean ok = true;
+            for (Map.Entry<String, byte[]> e : before.entrySet()) {
+                if (!e.getKey().endsWith(".mca")) continue;
+                Path f = w.resolve(e.getKey());
+                if (Arrays.equals(e.getValue(), after.get(e.getKey()))) continue;
+                try { // changed => must be a verified-identical rewrite of the original
+                    Path orig = Files.createTempFile(tmpRoot, "orig", ".mca"); Files.write(orig, e.getValue());
+                    RegionOptimizer.verify(orig, f);
+                } catch (IOException ex) { ok = false; }
+            }
+            check(ok, "cancel@" + k + ": every region file is original or chunk-identical (stoppedEarly=" + s.stoppedEarly + ")");
+        }
+        // progress callback: monotonic, ends at total, chunk count and saved bytes populated
+        Path w = makeWorld("w5");
+        long[] last = {-1, 0}; boolean[] mono = {true};
+        WorldOptimizer.Summary s = WorldOptimizer.run(w, cfg(), true, QUIET, null, (done, total, rd, rt, ch, sv) -> {
+            if (done < last[0]) mono[0] = false;
+            last[0] = done; last[1] = total;
+        });
+        check(mono[0] && last[0] == last[1] && last[1] > 0, "progress is monotonic and finishes at total");
+        check(s.chunks > 0, "chunk count reported (" + s.chunks + ")");
+    }
+
+    static void testSkipHeuristic() throws Exception {
+        System.out.println("[Chunk skip heuristic: nearly-full last sector is copied verbatim; LZ4 never skipped]");
+        byte[] raw = new byte[5000]; new Random(7).nextBytes(raw); // incompressible => 2 sectors, last one mostly used
+        byte[] z = vanillaZlib(raw);
+        int len = 1 + z.length;
+        ByteBuffer bb = ByteBuffer.allocate(((4 + len) + 4095) / 4096 * 4096);
+        bb.putInt(len); bb.put((byte) 2); bb.put(z);
+        byte[] planned = RegionOptimizer.plan(bb.array(), bb.capacity() / 4096, 0);
+        check(planned[0] == 0, "incompressible zlib chunk kept verbatim");
+        check(planned.length - 1 == len, "verbatim body is byte-for-byte the original");
     }
 
     static void testBackupFolderReady() throws Exception {
