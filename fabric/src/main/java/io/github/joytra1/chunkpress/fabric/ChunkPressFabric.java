@@ -2,6 +2,7 @@ package io.github.joytra1.chunkpress.fabric;
 
 import dev.smartchunk.core.AutoOptimizer;
 import dev.smartchunk.core.WorldOptimizer;
+import net.fabricmc.api.EnvType;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.loader.api.FabricLoader;
@@ -14,9 +15,14 @@ public class ChunkPressFabric implements ModInitializer {
     private static final Logger LOG = LoggerFactory.getLogger("ChunkPress");
 
     @Override public void onInitialize() {
+        boolean client = FabricLoader.getInstance().getEnvironmentType() == EnvType.CLIENT;
+        if (client) ChunkPressClient.init();
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             var root = server.getWorldPath(LevelResource.ROOT);
-            runOptimizerInBackground(root);
+            // Client: run inline so the leave screen shows progress and closing the window cancels it (a lingering
+            // non-daemon thread made the shutdown watchdog crash the game).
+            if (client) ChunkPressClient.runWithProgress(root, FabricLoader.getInstance().getConfigDir());
+            else runOptimizerInBackground(root);
         });
     }
 

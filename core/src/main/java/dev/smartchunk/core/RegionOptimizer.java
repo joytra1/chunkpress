@@ -153,6 +153,11 @@ public final class RegionOptimizer {
         int origNeeded = sectorsFor(len);
         byte[] verbatim = tag(0, sectorsData, 4, len);
         if (origNeeded <= 1 || !ChunkCodec.canDecode(type)) return verbatim; // nothing to gain, or not ours to touch
+        // shortcut: a zlib chunk only drops a sector if it shrinks by the bytes used in its last sector; if that is a large
+        // share of the data Deflater-9/Zopfli virtually never manages it, so skip the expensive encode. Revisit if wins are missed.
+        // LZ4/uncompressed chunks always convert (big wins).
+        int lastUsed = (4 + len) - (origNeeded - 1) * SECTOR;
+        if (type == ChunkCodec.ZLIB && lastUsed > len * (zopfliIterations > 0 ? 0.20 : 0.10)) return verbatim;
         try {
             byte[] raw = ChunkCodec.decode(type, sectorsData, 5, len - 1);
             byte[] z = ChunkCodec.compressBest(raw, zopfliIterations);
@@ -179,7 +184,12 @@ public final class RegionOptimizer {
      * Independent verification of {@code optimized} against {@code original}. Throws IOException on ANY difference
      * in chunk content, chunk presence, timestamps or layout.
      */
-    public static void verify(Path original, Path optimized) throws IOException {
+    public static void verify(Path original, Path optimized) throws IOException { verify(original, optimized, null); }
+
+    /** Thrown when verification is abandoned because the caller asked to stop; nothing has been replaced. */
+    public static final class Cancelled extends IOException { Cancelled() { super("cancelled"); } }
+
+    public static void verify(Path original, Path optimized, BooleanSupplier cancelled) throws IOException {
         try (FileChannel a = FileChannel.open(original, StandardOpenOption.READ);
              FileChannel b = FileChannel.open(optimized, StandardOpenOption.READ)) {
             long sa = a.size(), sb = b.size();
@@ -205,6 +215,7 @@ public final class RegionOptimizer {
             for (int i = 0; i < 1024; i++) {
                 int va = ha.getInt(i * 4), vb = hb.getInt(i * 4);
                 if (va == 0) continue;
+                if (cancelled != null && cancelled.getAsBoolean()) throw new Cancelled();
                 int oa = va >>> 8, ca = va & 0xFF, ob = vb >>> 8, cb = vb & 0xFF;
                 if (oa < HEADER_SECTORS || oa + (long) ca > aSectors) throw new IOException("original changed during optimization");
                 byte[] ra = readChunkRecord(a, oa, ca), rb = readChunkRecord(b, ob, cb);
@@ -220,6 +231,7 @@ public final class RegionOptimizer {
             if (!(badA && badB) || !Arrays.equals(ra, rb)) throw new IOException("malformed chunk not preserved at slot " + slot);
             return;
         }
+        if (la == lb && Arrays.equals(ra, 4, 4 + la, rb, 4, 4 + lb)) return; // identical bytes decode identically
         int ta = ra[4] & 0xFF, tb = rb[4] & 0xFF;
         if (ChunkCodec.canDecode(ta) && ChunkCodec.canDecode(tb)) {
             byte[] da, db;
