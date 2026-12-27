@@ -18,7 +18,7 @@ public final class Cli {
                 case "--yes": yes = true; break;
                 case "--no-backup": cfg.backup = false; break;
                 case "--iterations": cfg.zopfliIterations = Integer.parseInt(a[++i]); break;
-                case "--threads": cfg.threads = Math.max(1, Integer.parseInt(a[++i])); break;
+                case "--threads": cfg.threads = Math.max(0, Integer.parseInt(a[++i])); break;
                 default: System.err.println("Unknown option " + a[i]); usage(); System.exit(2);
             }
         }
@@ -51,6 +51,6 @@ public final class Cli {
     }
 
     private static void usage() {
-        System.err.println("Usage: java -jar chunk-press-cli.jar <analyze|optimize|purge-backups> <world-folder> [--yes] [--no-backup] [--iterations N] [--threads N]");
+        System.err.println("Usage: java -jar chunk-press-cli.jar <analyze|optimize|purge-backups> <world-folder> [--yes] [--no-backup] [--iterations N] [--threads N (0 = auto)]");
     }
 }

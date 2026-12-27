@@ -39,7 +39,8 @@ public class ChunkPressForge {
             @Override
             public void warn(String message) { LOG.warn(message); }
         }), "ChunkPress-shutdown");
-        worker.setDaemon(false);
+        // Client: a non-daemon thread would hold up game exit and trip the shutdown watchdog. Being killed is safe (atomic replace).
+        worker.setDaemon(FMLEnvironment.dist == Dist.CLIENT);
         worker.start();
     }
 }

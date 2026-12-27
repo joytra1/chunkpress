@@ -2,7 +2,7 @@
 
 Chunk Press optimizes a world’s region files after the world closes. It recompresses supported chunks and compacts unused space in `.mca` files in the `region`, `entities`, and `poi` folders across dimensions.
 
-The optimizer verifies each result before replacing the original. Backups are enabled by default and are stored in `chunk-press-backup` inside the world folder. It waits for Minecraft’s `session.lock` to be released and stops safely if the world is opened again. Set `enabled=false` in `config/smart-chunk-optimizer.properties` to opt out; new installs use `enabled=true`.
+The optimizer verifies each result before replacing the original. Backups are enabled by default: the latest original of each replaced region file is stored in `chunk-press-backup` inside the world folder, so total disk use only drops once you delete that folder or turn backups off. It waits for Minecraft’s `session.lock` to be released and stops safely if the world is opened again. Turn it off, or change the compression level, threads, time limit and backups, from the mod's settings screen (Mod Menu on Fabric and Quilt, the mod list on Forge and NeoForge) or in `config/smart-chunk-optimizer.properties`.
 
 World data is kept in vanilla-readable formats, so optimized worlds can be opened without the mod. Chunk Press runs server-side, including in singleplayer.
 

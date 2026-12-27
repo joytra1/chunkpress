@@ -47,6 +47,14 @@ public final class RegionOptimizer {
     /** Builds an optimized copy of {@code src} at {@code dst} (created/overwritten). Never modifies {@code src}. */
     public static Result prepare(Path src, Path dst, int zopfliIterations, long minSavedBytes,
                                  ExecutorService pool, BooleanSupplier cancelled) throws IOException {
+        return prepare(src, dst, zopfliIterations, minSavedBytes, pool, cancelled, null);
+    }
+
+    /** Called after each chunk with this region's running totals. */
+    interface ChunkProgress { void update(long doneBytes, int chunks, long savedBytes); }
+
+    static Result prepare(Path src, Path dst, int zopfliIterations, long minSavedBytes,
+                          ExecutorService pool, BooleanSupplier cancelled, ChunkProgress progress) throws IOException {
         Result res = new Result();
         try (FileChannel in = FileChannel.open(src, StandardOpenOption.READ)) {
             long size = in.size();
@@ -72,12 +80,12 @@ public final class RegionOptimizer {
 
             int[] newLoc = new int[1024];
             int nextSector = HEADER_SECTORS;
-            int batch = pool == null ? 1 : 32;
+            long doneBytes = 0;
+            int batch = pool == null ? 1 : 128; // several per worker, so few sit idle at the end of a batch
             try (FileChannel out = FileChannel.open(dst, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
                     StandardOpenOption.WRITE, StandardOpenOption.READ)) {
                 out.position((long) HEADER_SECTORS * SECTOR);
                 for (int base = 0; base < entries.size(); base += batch) {
-                    if (cancelled != null && cancelled.getAsBoolean()) { out.close(); Files.deleteIfExists(dst); res.status = Status.CANCELLED; return res; }
                     int end = Math.min(entries.size(), base + batch);
                     List<Future<byte[]>> futures = new ArrayList<>();
                     List<byte[]> records = new ArrayList<>();
@@ -88,6 +96,7 @@ public final class RegionOptimizer {
                         if (pool != null) futures.add(pool.submit(() -> plan(rec, e[2], zopfliIterations)));
                     }
                     for (int k = base; k < end; k++) {
+                        if (cancelled != null && cancelled.getAsBoolean()) { out.close(); Files.deleteIfExists(dst); res.status = Status.CANCELLED; return res; }
                         int[] e = entries.get(k);
                         byte[] planned;
                         try {
@@ -111,6 +120,8 @@ public final class RegionOptimizer {
                         nextSector += sectors;
                         res.chunks++;
                         if (kind == 1) res.recompressed++; else if (kind == 0) res.copiedVerbatim++; else res.malformed++;
+                        doneBytes += (long) e[2] * SECTOR;
+                        if (progress != null) progress.update(doneBytes, res.chunks, doneBytes - (long) (nextSector - HEADER_SECTORS) * SECTOR);
                     }
                 }
                 ByteBuffer nh = ByteBuffer.allocate(HEADER_SECTORS * SECTOR);
@@ -153,14 +164,12 @@ public final class RegionOptimizer {
         int origNeeded = sectorsFor(len);
         byte[] verbatim = tag(0, sectorsData, 4, len);
         if (origNeeded <= 1 || !ChunkCodec.canDecode(type)) return verbatim; // nothing to gain, or not ours to touch
-        // shortcut: a zlib chunk only drops a sector if it shrinks by the bytes used in its last sector; if that is a large
-        // share of the data Deflater-9/Zopfli virtually never manages it, so skip the expensive encode. Revisit if wins are missed.
-        // LZ4/uncompressed chunks always convert (big wins).
-        int lastUsed = (4 + len) - (origNeeded - 1) * SECTOR;
-        if (type == ChunkCodec.ZLIB && lastUsed > len * (zopfliIterations > 0 ? 0.20 : 0.10)) return verbatim;
         try {
             byte[] raw = ChunkCodec.decode(type, sectorsData, 5, len - 1);
-            byte[] z = ChunkCodec.compressBest(raw, zopfliIterations);
+            byte[] z = ChunkCodec.deflate9(raw);
+            // shortcut: Zopfli runs only if shaving 20% off the best size so far could free another sector; raise it if wins are missed.
+            int best = Math.min(len, 1 + z.length), lastUsed = 4 + best - (sectorsFor(best) - 1) * SECTOR;
+            if (zopfliIterations > 0 && sectorsFor(best) > 1 && lastUsed <= best * 0.20) z = ChunkCodec.compressBest(raw, zopfliIterations);
             if (sectorsFor(1 + z.length) >= origNeeded) return verbatim;
             // self-check before it can ever be used
             if (!Arrays.equals(ChunkCodec.inflateStrict(z, 0, z.length), raw)) return verbatim;

@@ -2,11 +2,15 @@ package io.github.joytra1.chunkpress.fabric;
 
 import dev.smartchunk.core.AutoOptimizer;
 import dev.smartchunk.core.WorldOptimizer;
+import io.github.joytra1.chunkpress.common.CancelCompression;
 import java.nio.file.Path;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.minecraft.client.Minecraft;
+import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.GenericMessageScreen;
+import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -16,8 +20,8 @@ final class ChunkPressClient {
     private static final Logger LOG = LoggerFactory.getLogger("ChunkPress");
     private static final Component TITLE = Component.literal("Compressing World...");
     private static final Component DONE = Component.literal("World compressed");
-    private static volatile boolean finished;
-    private static volatile boolean active;
+    private static volatile boolean finished, active, acknowledged;
+    private static Button okButton;
     private static volatile long done, total, chunks, saved;
     private static volatile int regionsDone, regionsTotal;
 
@@ -26,9 +30,20 @@ final class ChunkPressClient {
     static void init() {
         ScreenEvents.AFTER_INIT.register((mc, screen, w, h) -> {
             if (!(screen instanceof GenericMessageScreen)) return;
+            Button ok = Button.builder(CommonComponents.GUI_OK, b -> { LOG.info("Chunk Press: OK acknowledged"); acknowledged = true; }).bounds(w / 2 - 100, h / 2 + 50, 200, 20).build();
+            ok.setVisible(false);
+            okButton = ok;
+            Screens.getWidgets(screen).add(ok);
+            Button cancel = CancelCompression.create();
+            Screens.getWidgets(screen).add(cancel);
             ScreenEvents.beforeExtract(screen).register((s, g) -> {
                 // push vanilla's "Saving level" text off-screen while we draw our own
-                if (active) for (var c : s.children()) if (c instanceof AbstractWidget aw) aw.setPosition(-10000, -10000);
+                if (active) for (var c : s.children()) if (c instanceof AbstractWidget aw && aw != ok) aw.setPosition(-10000, -10000);
+                CancelCompression.update(cancel, s.width, s.height, active && !finished);
+                // Minecraft.disconnect's wait loop only renders; poll input here so the OK click arrives
+                if (active && finished) CancelCompression.pollInput();
+                ok.setVisible(active && finished);
+                if (active && finished && s.getFocused() != ok) s.setFocused(ok);
             });
             ScreenEvents.afterExtract(screen).register((s, g) -> {
                 if (!active) return;
@@ -54,22 +69,24 @@ final class ChunkPressClient {
     /** Runs on the server thread while the client thread keeps rendering the leave screen. */
     static void runWithProgress(Path worldRoot, Path configDir) {
         LOG.info("Starting world optimization.");
+        CancelCompression.reset();
         var mc = Minecraft.getInstance();
         try {
             AutoOptimizer.onWorldClosed(worldRoot, configDir, new WorldOptimizer.Log() {
                 public void info(String s) { LOG.info(s); }
                 public void warn(String s) { LOG.warn(s); }
-            }, () -> mc.getWindow().shouldClose(), (dn, tt, rd, rt, ch, sv) -> { done = dn; total = tt; regionsDone = rd; regionsTotal = rt; chunks = ch; saved = sv; active = true; });
-            // Leave the final result on screen briefly, unless the player is closing the game.
-            if (active && total > 0 && !mc.getWindow().shouldClose()) {
+            }, () -> mc.getWindow().shouldClose() || CancelCompression.requested(), (dn, tt, rd, rt, ch, sv) -> { done = dn; total = tt; regionsDone = rd; regionsTotal = rt; chunks = ch; saved = sv; active = true; });
+            // Keep the final result on screen until the player clicks OK (or closes the game).
+            if (active && total > 0 && !CancelCompression.requested()) {
                 finished = true;
-                Thread.sleep(1500);
+                while (!acknowledged && !mc.getWindow().shouldClose()) Thread.sleep(50);
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } finally {
             active = false;
             finished = false;
+            acknowledged = false;
         }
     }
 }
