@@ -6,7 +6,7 @@ The optimizer verifies each result before replacing the original. Backups are en
 
 World data is kept in vanilla-readable formats, so optimized worlds can be opened without the mod. Chunk Press runs server-side, including in singleplayer.
 
-Supports Minecraft 26.3 and 26.4 on Fabric, Forge, and NeoForge. Quilt support is for 26.3.
+Supports Minecraft 26.3, 26.4, and 26.4.1 on Fabric, Forge, and NeoForge. Quilt support is for 26.3.
 
 ## Building
 
@@ -16,7 +16,7 @@ Requires Java 25.
 ./gradlew :fabric:build
 ```
 
-On Windows, use `gradlew.bat`. Replace `:fabric:` with `:forge:`, `:neoforge:`, or `:quilt:` to build another loader. Fabric, Forge, and NeoForge target Minecraft 26.4 by default; use `-Pminecraft_version=26.3` for 26.3. Quilt targets 26.3.
+On Windows, use `gradlew.bat`. Replace `:fabric:` with `:forge:`, `:neoforge:`, or `:quilt:` to build another loader. Fabric, Forge, and NeoForge target Minecraft 26.4.1 by default; for an older version, set `minecraft_version` and the matching loader and dependency versions in `gradle.properties`. Quilt targets 26.3.
 
 Run the core self-tests with:
 
