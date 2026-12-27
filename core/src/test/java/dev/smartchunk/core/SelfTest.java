@@ -35,6 +35,8 @@ public final class SelfTest {
             testBadRegions();
             testWorldLevel();
             testWorldBusyAndCancel();
+            testCancelDuringVerifyAndProgress();
+            testSkipHeuristic();
             testBackupFolderReady();
             testOptimizerConfigDefaults();
             benchmark();
@@ -214,6 +216,18 @@ public final class SelfTest {
         WorldOptimizer.Summary again = WorldOptimizer.run(w, c, true, QUIET, null);
         check(again.optimized == 0 && again.upToDate > 0, "second run skips unchanged regions (upToDate=" + again.upToDate + ")");
 
+        // a region that changed again: only the newest backup is kept
+        String rel = "region/r.0.0.mca";
+        Path root = w.resolve(WorldOptimizer.BACKUP_DIR), oldRun = root.resolve("20000101-000000");
+        try (var runs = Files.list(root)) { Files.move(runs.findFirst().get(), oldRun); }
+        Files.write(w.resolve(rel), before.get(rel));
+        Files.setLastModifiedTime(w.resolve(rel), java.nio.file.attribute.FileTime.fromMillis(1_800_000_000_000L));
+        check(WorldOptimizer.run(w, c, true, QUIET, null).optimized == 1, "changed region is optimized again");
+        check(!Files.exists(oldRun.resolve(rel)) && Arrays.equals(Files.readAllBytes(findBackup(w, rel)), before.get(rel)), "only the newest backup of a region is kept");
+        check(Files.exists(oldRun.resolve("poi/r.0.0.mca")), "backups of other regions are kept");
+        c.zopfliIterations++;
+        check(WorldOptimizer.run(w, c, true, QUIET, null).upToDate == 0, "changing the compression setting re-examines every region");
+
         long freed = WorldOptimizer.purgeBackups(w);
         check(freed > 0 && !Files.exists(w.resolve(WorldOptimizer.BACKUP_DIR))
                 && Files.exists(legacyBackup), "purge removes only the recognized backup folder");
@@ -239,6 +253,72 @@ public final class SelfTest {
         check(!Files.exists(stale), "stale temp removed");
     }
 
+    static void testCancelDuringVerifyAndProgress() throws Exception {
+        System.out.println("[Cancel mid-run (leave screen closed): originals intact, no temp files; progress reported]");
+        // verify() honours the cancel flag
+        Path w0 = makeWorld("w3");
+        Path src = w0.resolve("region/r.0.0.mca"), tmp = w0.resolve("region/x.tmp");
+        RegionOptimizer.prepare(src, tmp, 0, 0, null, null);
+        boolean threw = false;
+        try { RegionOptimizer.verify(src, tmp, () -> true); } catch (RegionOptimizer.Cancelled e) { threw = true; }
+        check(threw, "verify throws Cancelled when asked to stop");
+        // cancel at assorted points of a real run: every file is either original or a verified-identical rewrite
+        for (int k : new int[]{1, 4, 9, 20, 60}) {
+            Path w = makeWorld("w4-" + k);
+            Map<String, byte[]> before = snapshot(w);
+            int[] polls = {0};
+            WorldOptimizer.Summary s = WorldOptimizer.run(w, cfg(), true, QUIET, () -> ++polls[0] > k);
+            Map<String, byte[]> after = snapshot(w);
+            check(after.keySet().stream().noneMatch(n -> n.endsWith(WorldOptimizer.TMP_SUFFIX)), "cancel@" + k + ": no temp files left");
+            long shrunk = 0;
+            for (String n : before.keySet()) shrunk += before.get(n).length - after.get(n).length;
+            check(s.savedBytes() == shrunk, "cancel@" + k + ": reported saving matches the files on disk");
+            boolean ok = true;
+            for (Map.Entry<String, byte[]> e : before.entrySet()) {
+                if (!e.getKey().endsWith(".mca")) continue;
+                Path f = w.resolve(e.getKey());
+                if (Arrays.equals(e.getValue(), after.get(e.getKey()))) continue;
+                try { // changed => must be a verified-identical rewrite of the original
+                    Path orig = Files.createTempFile(tmpRoot, "orig", ".mca"); Files.write(orig, e.getValue());
+                    RegionOptimizer.verify(orig, f);
+                } catch (IOException ex) { ok = false; }
+            }
+            check(ok, "cancel@" + k + ": every region file is original or chunk-identical (stoppedEarly=" + s.stoppedEarly + ")");
+        }
+        // progress callback: monotonic, ends at total, chunk count and saved bytes populated
+        Path w = makeWorld("w5");
+        long[] last = {-1, 0}; boolean[] mono = {true}; int[] updates = {0};
+        WorldOptimizer.Summary s = WorldOptimizer.run(w, cfg(), true, QUIET, null, (done, total, rd, rt, ch, sv) -> {
+            if (done < last[0]) mono[0] = false;
+            last[0] = done; last[1] = total; updates[0]++;
+        });
+        check(mono[0] && last[0] == last[1] && last[1] > 0, "progress is monotonic and finishes at total");
+        check(updates[0] > s.chunks, "progress moves with every chunk, not just every region");
+        // cancelling part-way through a region stops at the next chunk
+        int[] polls = {0};
+        RegionOptimizer.Result r = RegionOptimizer.prepare(src, tmp, 0, 0, null, () -> ++polls[0] > 3);
+        check(r.status == RegionOptimizer.Status.CANCELLED && r.chunks == 3 && !Files.exists(tmp), "cancel takes effect at the next chunk");
+        check(s.chunks > 0, "chunk count reported (" + s.chunks + ")");
+    }
+
+    static void testSkipHeuristic() throws Exception {
+        System.out.println("[Chunk planning: incompressible chunks kept verbatim, weak zlib recompressed]");
+        byte[] raw = new byte[5000]; new Random(7).nextBytes(raw); // incompressible => 2 sectors, last one mostly used
+        byte[] z = vanillaZlib(raw);
+        int len = 1 + z.length;
+        ByteBuffer bb = ByteBuffer.allocate(((4 + len) + 4095) / 4096 * 4096);
+        bb.putInt(len); bb.put((byte) 2); bb.put(z);
+        byte[] planned = RegionOptimizer.plan(bb.array(), bb.capacity() / 4096, 0);
+        check(planned[0] == 0, "incompressible zlib chunk kept verbatim");
+        check(planned.length - 1 == len, "verbatim body is byte-for-byte the original");
+
+        // stored (level 0) zlib with a nearly full last sector: poorly compressed input must not be skipped
+        java.util.zip.Deflater d = new java.util.zip.Deflater(0); d.setInput(new byte[8000]); d.finish();
+        byte[] buf = new byte[9000]; int n = d.deflate(buf); d.end();
+        ByteBuffer weak = ByteBuffer.allocate(8192); weak.putInt(1 + n); weak.put((byte) 2); weak.put(buf, 0, n);
+        check(RegionOptimizer.plan(weak.array(), 2, 0)[0] == 1, "poorly compressed zlib chunk is recompressed");
+    }
+
     static void testBackupFolderReady() throws Exception {
         System.out.println("[Backup folder readiness]");
         Path w = Files.createDirectories(tmpRoot.resolve("backup-ready"));
@@ -255,21 +335,45 @@ public final class SelfTest {
     }
 
     static void testOptimizerConfigDefaults() throws Exception {
-        System.out.println("[Fast compression defaults and config migration]");
+        System.out.println("[Compression defaults and config migration]");
         Path freshConfig = tmpRoot.resolve("fresh-config/smart-chunk-optimizer.properties");
         OptimizerConfig fresh = OptimizerConfig.load(freshConfig);
-        check(fresh.enabled && fresh.backup && fresh.zopfliIterations == 0,
-            "new config keeps optimization and backups enabled with fast compression");
+        check(fresh.enabled && fresh.backup && fresh.zopfliIterations == 5,
+            "new config keeps optimization and backups enabled with Zopfli compression");
 
         Path oldConfig = tmpRoot.resolve("old-config/smart-chunk-optimizer.properties");
         Files.createDirectories(oldConfig.getParent());
         Files.writeString(oldConfig,
             "# 0 = plain Deflater level 9; higher = smaller files, more CPU (5 is fast; 15+ is slower for a few % more).\n"
-                + "enabled=false\nbackup=false\nzopfliIterations=5\n",
+                + "enabled=false\nbackup=false\nzopfliIterations=0\n",
             StandardCharsets.UTF_8);
         OptimizerConfig migrated = OptimizerConfig.load(oldConfig);
-        check(!migrated.enabled && !migrated.backup && migrated.zopfliIterations == 0,
-            "legacy default migrates to fast compression without changing safety settings");
+        check(!migrated.enabled && !migrated.backup && migrated.zopfliIterations == 5,
+            "legacy default migrates to Zopfli without changing safety settings");
+        Files.writeString(oldConfig, Files.readString(oldConfig).replace("zopfliIterations=5", "zopfliIterations=0"));
+        check(OptimizerConfig.load(oldConfig).zopfliIterations == 0, "choosing 0 after migration is respected");
+
+        int auto = Math.max(1, Runtime.getRuntime().availableProcessors() - 1);
+        check(fresh.threads == 0 && fresh.workers() == auto && OptimizerConfig.load(freshConfig).threads == 0, "new config uses auto threads");
+        Path oldThreads = tmpRoot.resolve("old-threads.properties");
+        Files.writeString(oldThreads, "enabled=true\nthreads=2\nminSavedBytes=4096\n");
+        check(OptimizerConfig.load(oldThreads).threads == 0 && OptimizerConfig.load(oldThreads).threads == 0, "old default of 2 threads migrates to auto");
+        OptimizerConfig.set(oldThreads, "threads", 2);
+        check(OptimizerConfig.load(oldThreads).workers() == 2, "choosing 2 threads after migration is respected");
+        OptimizerConfig.set(oldThreads, "threads", "auto");
+        check(OptimizerConfig.load(oldThreads).workers() == auto, "auto can be chosen again");
+        Files.writeString(oldThreads, "threads=8\n");
+        check(OptimizerConfig.load(oldThreads).threads == 8, "a customised thread count is kept");
+
+        // settings screen: one key changes, everything else survives; a missing file is created first
+        OptimizerConfig.set(oldConfig, "threads", 8);
+        OptimizerConfig.set(oldConfig, "backup", true);
+        OptimizerConfig edited = OptimizerConfig.load(oldConfig);
+        check(edited.threads == 8 && edited.backup && !edited.enabled && edited.zopfliIterations == 0 && Files.readString(oldConfig).startsWith("#"),
+            "changing settings keeps the other settings and comments");
+        Path missing = tmpRoot.resolve("no-config/smart-chunk-optimizer.properties");
+        OptimizerConfig.set(missing, "enabled", false);
+        check(!OptimizerConfig.load(missing).enabled && OptimizerConfig.load(missing).backup, "changing a setting creates a missing config");
     }
 
     // ---------------------------------------------------------------- Benchmark

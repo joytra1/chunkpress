@@ -28,6 +28,7 @@ public final class WorldOptimizer {
     static final String STATE_FILE = "smart-chunk-optimizer.state";
 
     public static final class Summary {
+        public long chunks;
         public int regionsSeen, optimized, noGain, upToDate, skipped, failed;
         public long bytesBefore, bytesAfter; // only regions actually processed
         public boolean worldBusy, stoppedEarly;
@@ -39,7 +40,14 @@ public final class WorldOptimizer {
     /**
      * @param apply false = analyze only (never touches the world's files, only reports achievable savings)
      */
+    /** Reports bytes of region files finished so far versus the total to be examined. */
+    public interface Progress { void update(long doneBytes, long totalBytes, int regionsDone, int regionsTotal, long chunks, long savedBytes); }
+
     public static Summary run(Path world, OptimizerConfig cfg, boolean apply, Log log, BooleanSupplier cancelled) throws IOException {
+        return run(world, cfg, apply, log, cancelled, null);
+    }
+
+    public static Summary run(Path world, OptimizerConfig cfg, boolean apply, Log log, BooleanSupplier cancelled, Progress progress) throws IOException {
         Summary sum = new Summary();
         if (apply && cfg.backup) {
             try (WorldLock lock = WorldLock.tryAcquire(world)) {
@@ -55,18 +63,32 @@ public final class WorldOptimizer {
         List<Path> files = discover(world);
         files.sort(Comparator.comparingLong((Path p) -> sizeOf(p)).reversed()); // biggest wins first
         sum.regionsSeen = files.size();
+        long totalBytes = 0, doneBytes = 0;
+        int regionIdx = 0;
+        long lastStateSave = System.nanoTime();
+        for (Path f : files) totalBytes += sizeOf(f);
+        final long allBytes = totalBytes;
         Map<String, String> state = apply ? loadState(world) : new HashMap<>();
         String runId = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneOffset.UTC).format(Instant.now());
-        ExecutorService pool = cfg.threads > 1 ? Executors.newFixedThreadPool(cfg.threads, r -> {
+        ExecutorService pool = cfg.workers() > 1 ? Executors.newFixedThreadPool(cfg.workers(), r -> {
             Thread t = new Thread(r, "ChunkPress-worker");
-            t.setDaemon(true); return t;
+            t.setDaemon(true);
+            t.setPriority(Thread.MIN_PRIORITY); // auto uses nearly every core; keep the game responsive
+            return t;
         }) : null;
         try {
             for (Path f : files) {
+                if (progress != null) progress.update(doneBytes, totalBytes, regionIdx, files.size(), sum.chunks, sum.savedBytes());
+                regionIdx++;
+                // the client may exit while a daemon thread runs this, so do not rely on the final save alone
+                if (apply && System.nanoTime() - lastStateSave > 5_000_000_000L) { saveState(world, state); lastStateSave = System.nanoTime(); }
+                long doneBefore = doneBytes;
+                int regionsBefore = regionIdx - 1;
+                doneBytes += sizeOf(f);
                 if (cancelled != null && cancelled.getAsBoolean()) { sum.stoppedEarly = true; break; }
                 String rel = world.relativize(f).toString().replace('\\', '/');
                 BasicFileAttributes at = Files.readAttributes(f, BasicFileAttributes.class);
-                String stamp = at.size() + ":" + at.lastModifiedTime().toMillis();
+                String stamp = stamp(at, cfg);
                 if (apply && stamp.equals(state.get(rel))) { sum.upToDate++; continue; }
                 if (apply) {
                     try (WorldLock probe = WorldLock.tryAcquire(world)) {
@@ -75,7 +97,9 @@ public final class WorldOptimizer {
                 }
                 Path tmp = f.resolveSibling(f.getFileName() + TMP_SUFFIX);
                 try {
-                    RegionOptimizer.Result r = RegionOptimizer.prepare(f, tmp, cfg.zopfliIterations, cfg.minSavedBytes, pool, cancelled);
+                    RegionOptimizer.Result r = RegionOptimizer.prepare(f, tmp, cfg.zopfliIterations, cfg.minSavedBytes, pool, cancelled,
+                        progress == null ? null : (bytes, chunks, saved) -> progress.update(doneBefore + bytes, allBytes, regionsBefore, files.size(), sum.chunks + chunks, sum.savedBytes() + saved));
+                    sum.chunks += r.chunks;
                     switch (r.status) {
                         case CANCELLED: sum.stoppedEarly = true; return sum;
                         case SKIPPED_EMPTY: sum.skipped++; if (apply) state.put(rel, stamp); continue;
@@ -90,16 +114,17 @@ public final class WorldOptimizer {
                         log.info(String.format("%s: %s -> %s (-%.1f%%)", rel, human(r.bytesBefore), human(r.bytesAfter), 100.0 * r.savedBytes() / r.bytesBefore));
                         continue;
                     }
-                    sum.bytesBefore += r.bytesBefore; sum.bytesAfter += r.bytesAfter;
-                    if (commit(world, f, tmp, rel, at, cfg.backup, runId, log)) {
+                    if (commit(world, f, tmp, rel, at, cfg.backup, runId, log, cancelled)) {
+                        sum.bytesBefore += r.bytesBefore; sum.bytesAfter += r.bytesAfter;
                         sum.optimized++;
-                        BasicFileAttributes after = Files.readAttributes(f, BasicFileAttributes.class);
-                        state.put(rel, after.size() + ":" + after.lastModifiedTime().toMillis());
+                        state.put(rel, stamp(Files.readAttributes(f, BasicFileAttributes.class), cfg));
                         log.info(String.format("%s: %s -> %s (-%.1f%%)", rel, human(r.bytesBefore), human(r.bytesAfter), 100.0 * r.savedBytes() / r.bytesBefore));
                     } else {
-                        sum.bytesBefore -= r.bytesBefore; sum.bytesAfter -= r.bytesAfter;
                         sum.skipped++;
                     }
+                } catch (RegionOptimizer.Cancelled c) {
+                    sum.stoppedEarly = true;
+                    return sum; // original untouched; tmp removed below
                 } catch (IOException | RuntimeException e) {
                     sum.failed++;
                     log.warn("Could not optimize " + rel + " (original left untouched): " + e);
@@ -110,12 +135,13 @@ public final class WorldOptimizer {
         } finally {
             if (pool != null) pool.shutdownNow();
             if (apply) saveState(world, state);
+            if (progress != null) progress.update(doneBytes, totalBytes, regionIdx, files.size(), sum.chunks, sum.savedBytes());
         }
         return sum;
     }
 
     private static boolean commit(Path world, Path orig, Path tmp, String rel, BasicFileAttributes before,
-                                  boolean backup, String runId, Log log) throws IOException {
+                                  boolean backup, String runId, Log log, BooleanSupplier cancelled) throws IOException {
         try (WorldLock lock = WorldLock.tryAcquire(world)) {
             if (lock == null) { log.warn("World was opened during optimization; discarded result for " + rel); return false; }
             BasicFileAttributes now = Files.readAttributes(orig, BasicFileAttributes.class);
@@ -123,17 +149,42 @@ public final class WorldOptimizer {
                 log.warn(rel + " changed during optimization; discarded result");
                 return false;
             }
-            RegionOptimizer.verify(orig, tmp);
+            RegionOptimizer.verify(orig, tmp, cancelled);
             if (backup) {
                 Path b = world.resolve(BACKUP_DIR).resolve(runId).resolve(rel);
                 Files.createDirectories(b.getParent());
-                Files.copy(orig, b, StandardCopyOption.COPY_ATTRIBUTES);
+                try {
+                    // The move below replaces orig with a new file, so a hard link keeps the old bytes untouched for free.
+                    Files.createLink(b, orig);
+                } catch (IOException | UnsupportedOperationException e) {
+                    Files.copy(orig, b, StandardCopyOption.COPY_ATTRIBUTES);
+                }
                 if (Files.size(b) != before.size()) throw new IOException("backup size mismatch");
             }
             Files.setLastModifiedTime(tmp, before.lastModifiedTime());
             Files.move(tmp, orig, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            if (backup) dropOlderBackups(world.resolve(BACKUP_DIR), runId, rel, log);
             return true;
         }
+    }
+
+    /** Once this run's backup of {@code rel} exists, copies from earlier runs only cost disk space. */
+    private static void dropOlderBackups(Path root, String runId, String rel, Log log) {
+        try (DirectoryStream<Path> runs = Files.newDirectoryStream(root, "????????-??????")) {
+            for (Path run : runs) {
+                if (run.getFileName().toString().compareTo(runId) >= 0 || !Files.deleteIfExists(run.resolve(rel))) continue;
+                try {
+                    for (Path d = run.resolve(rel).getParent(); !d.equals(root); d = d.getParent()) Files.delete(d);
+                } catch (DirectoryNotEmptyException stillUsed) { /* other regions remain in that run */ }
+            }
+        } catch (IOException | DirectoryIteratorException e) {
+            log.warn("Could not remove older backup of " + rel + ": " + e);
+        }
+    }
+
+    /** Includes the compression setting so changing it re-examines files that are otherwise unchanged. */
+    private static String stamp(BasicFileAttributes at, OptimizerConfig cfg) {
+        return at.size() + ":" + at.lastModifiedTime().toMillis() + ":z" + cfg.zopfliIterations;
     }
 
     /** Finds r.*.*.mca inside any directory named region / entities / poi. Never follows symlinks, never enters backups. */

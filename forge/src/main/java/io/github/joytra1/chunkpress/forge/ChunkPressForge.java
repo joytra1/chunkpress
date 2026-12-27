@@ -4,7 +4,7 @@ import dev.smartchunk.core.AutoOptimizer;
 import dev.smartchunk.core.WorldOptimizer;
 import io.github.joytra1.chunkpress.common.ChunkPressConfigScreen;
 import net.minecraftforge.client.ConfigScreenHandler;
-import net.minecraftforge.fml.ModLoadingContext;
+import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.fml.loading.FMLEnvironment;
 import net.minecraft.world.level.storage.LevelResource;
@@ -18,9 +18,9 @@ import org.slf4j.LoggerFactory;
 public class ChunkPressForge {
     private static final Logger LOG = LoggerFactory.getLogger("ChunkPress");
 
-    public ChunkPressForge() {
+    public ChunkPressForge(FMLJavaModLoadingContext context) {
         if (FMLEnvironment.dist == Dist.CLIENT) {
-            ModLoadingContext.get().registerExtensionPoint(ConfigScreenHandler.ConfigScreenFactory.class,
+            context.registerExtensionPoint(ConfigScreenHandler.ConfigScreenFactory.class,
                 () -> new ConfigScreenHandler.ConfigScreenFactory((minecraft, parent) ->
                     new ChunkPressConfigScreen(parent, FMLPaths.CONFIGDIR.get())));
         }
@@ -39,7 +39,8 @@ public class ChunkPressForge {
             @Override
             public void warn(String message) { LOG.warn(message); }
         }), "ChunkPress-shutdown");
-        worker.setDaemon(false);
+        // Client: a non-daemon thread would hold up game exit and trip the shutdown watchdog. Being killed is safe (atomic replace).
+        worker.setDaemon(FMLEnvironment.dist == Dist.CLIENT);
         worker.start();
     }
 }
